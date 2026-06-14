@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Central Control Library Admin</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Arial, sans-serif; }
+        body { background: #f1f5f9; color: #1e293b; padding: 15px; position: relative; }
+        
+        #bg-video { position: fixed; right: 0; bottom: 0; min-width: 100%; min-height: 100%; z-index: -1; object-fit: cover; filter: brightness(0.95); pointer-events: none; }
+        
+        .admin-box { max-width: 1200px; margin: 0 auto; background: rgba(255, 255, 255, 0.65); backdrop-filter: blur(25px); border-radius: 20px; border: 1px solid rgba(255,255,255,0.7); padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.05); }
+        h2, h3 { margin-bottom: 12px; color: #4f46e5; text-transform: uppercase; font-size: 18px; }
+        
+        .grid-layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+        .card { background: rgba(255, 255, 255, 0.9); padding: 15px; border-radius: 14px; border: 1px solid rgba(0,0,0,0.05); margin-bottom: 15px; }
+        
+        label { display: block; margin-bottom: 5px; font-weight: bold; font-size: 13px; color: #475569; }
+        input, textarea { width: 100%; padding: 10px; margin-bottom: 12px; border-radius: 8px; border: 1px solid #cbd5e1; background: white; color: #1e293b; font-weight: 600; }
+        input[type="file"] { background: transparent; border: none; padding: 5px 0; }
+        button { background: #4f46e5; color: white; padding: 10px 14px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; width: 100%; }
+        
+        .otp-row { background: #fef08a; color: #713f12; padding: 8px; border-radius: 8px; margin-bottom: 8px; border-left: 4px solid #ca8a04; font-weight: bold; font-size: 13px; }
+        .user-item { background: white; padding: 10px; border-radius: 8px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; border: 1px solid #e2e8f0; font-size: 13px; }
+        
+        .admin-grid-cart { display: grid; grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); gap: 8px; margin-top: 10px; }
+        .cart-seat { padding: 8px 2px; font-size: 11px; background: #10b981; color: white; font-weight: bold; border-radius: 6px; text-align: center; cursor: pointer; user-select: none; }
+        .cart-seat.locked { background: #ef4444; }
+        
+        .pdf-management-row { background: #f8fafc; padding: 8px; border-radius: 8px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; border: 1px solid #e2e8f0; }
+    </style>
+
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+</head>
+<body>
+
+    <video autoplay loop muted playsinline id="bg-video">
+        <source src="5073f346989a46ce05f8e309bf12b3b0 (3).mp4" type="video/mp4">
+    </video>
+
+    <div class="admin-box">
+        <h2 style="text-align: center; border-bottom: 2px solid #4f46e5; padding-bottom: 10px; margin-bottom: 20px;">🔐 Library Control Center (Responsive Admin)</h2>
+        
+        <div class="grid-layout">
+            <div>
+                <div class="card">
+                    <h3>Seat Map & Capacity Config</h3>
+                    <label>Total Available Seats</label>
+                    <input type="number" id="totalSeatNumberInput" value="30">
+                    <button onclick="updateSeatMetricsCapacity()">Update Configuration</button>
+                    <div class="admin-grid-cart" id="adminCartView"></div>
+                </div>
+
+                <div class="card">
+                    <h3>Active Login Verifications</h3>
+                    <div id="liveOtpAlertArea"></div>
+                </div>
+            </div>
+
+            <div>
+                <div class="card">
+                    <h3>Upload Subject Notes System</h3>
+                    <label>Notes Topic / Subject Name</label>
+                    <input type="text" id="pdfTitleInput" placeholder="e.g., History Lecture Notes">
+                    
+                    <label>Choose Document File (Optional)</label>
+                    <input type="file" id="pdfFileInput" accept=".txt" onchange="handleFileChooseImport(event)">
+
+                    <label>Or Enter Content Text Manually</label>
+                    <textarea id="pdfContentInput" rows="3" placeholder="Enter study text..."></textarea>
+                    <button style="background:#10b981;" onclick="addNewPdfDocumentItem()">Publish Live Documents</button>
+                    
+                    <h4 style="margin-top: 12px; margin-bottom: 6px; font-size:13px; color:#475569;">Syllabus Modules Active:</h4>
+                    <div id="adminPdfListContainer"></div>
+                </div>
+
+                <div class="card">
+                    <h3>Active Student Enrolments</h3>
+                    <div id="logsContainer" style="max-height: 250px; overflow-y: auto;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- DATABASE API KEYS CONFIGURATION AREA ---
+        const firebaseConfig = {
+            apiKey: "YOUR_API_KEY",
+            databaseURL: "YOUR_DATABASE_URL",
+            projectId: "YOUR_PROJECT_ID",
+            storageBucket: "YOUR_STORAGE_BUCKET"
+        };
+        if (!firebase.apps.length) { firebase.initializeApp(firebaseConfig); }
+        const database = firebase.database();
+
+        let uploadedFileTextContent = "";
+        let cloudCache = { students: {}, pdfs: {}, capacity: 30, manualSeats: {}, otps: {} };
+
+        function updateSeatMetricsCapacity() {
+            const count = parseInt(document.getElementById('totalSeatNumberInput').value);
+            database.ref('library_system/capacity').set(count);
+            alert("Seat capacity configuration synced to Cloud Server.");
+        }
+
+        function handleFileChooseImport(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                uploadedFileTextContent = e.target.result;
+                document.getElementById('pdfContentInput').value = uploadedFileTextContent;
+            };
+            reader.readAsText(file);
+        }
+
+        function toggleSeatManually(seatName) {
+            let currentStatus = cloudCache.manualSeats[seatName] || 'free';
+            let nextStatus = (currentStatus === 'occupied') ? 'free' : 'occupied';
+            
+            database.ref('library_system/manualSeats/' + seatName).set(nextStatus);
+        }
+
+        function addNewPdfDocumentItem() {
+            const title = document.getElementById('pdfTitleInput').value.trim();
+            const content = document.getElementById('pdfContentInput').value.trim();
+            if(!title || !content) { alert("Fields fill karein!"); return; }
+
+            const pdfId = "PDF-" + Date.now();
+            database.ref('library_system/pdfs/' + pdfId).set({
+                id: pdfId, title: title, content: content
+            }).then(() => {
+                document.getElementById('pdfTitleInput').value = "";
+                document.getElementById('pdfContentInput').value = "";
+                document.getElementById('pdfFileInput').value = "";
+                uploadedFileTextContent = "";
+                alert("Notes published to Database.");
+            });
+        }
+
+        function removePdfDocument(id) {
+            if(confirm("Notes Delete karein?")) {
+                database.ref('library_system/pdfs/' + id).remove();
+            }
+        }
+
+        // Live Cloud Sync Engine Loader (Instant updates without setintervals)
+        function listenToCloudEngineLiveUpdates() {
+            database.ref('library_system').on('value', (snapshot) => {
+                const data = snapshot.val() || {};
+                cloudCache.students = data.students || {};
+                cloudCache.pdfs = data.pdfs || {};
+                cloudCache.capacity = data.capacity || 30;
+                cloudCache.manualSeats = data.manualSeats || {};
+                cloudCache.otps = data.otps || {};
+
+                renderAdminUILayout();
+            });
+        }
+
+        function renderAdminUILayout() {
+            document.getElementById('totalSeatNumberInput').value = cloudCache.capacity;
+
+            // Render Live Otps
+            const otpArea = document.getElementById('liveOtpAlertArea');
+            otpArea.innerHTML = "";
+            for (let mobile in cloudCache.otps) {
+                otpArea.innerHTML += `<div class="otp-row">Mob: ${mobile} ➔ Live OTP: ${cloudCache.otps[mobile]}</div>`;
+            }
+
+            // Render Notes Modules
+            const pdfListContainer = document.getElementById('adminPdfListContainer');
+            pdfListContainer.innerHTML = "";
+            Object.values(cloudCache.pdfs).forEach(pdf => {
+                pdfListContainer.innerHTML += `
+                    <div class="pdf-management-row">
+                        <span style="font-weight:700; font-size:12px;">${pdf.title}</span>
+                        <button style="background:#ef4444; width:auto; font-size:11px; padding:3px 6px;" onclick="removePdfDocument('${pdf.id}')">Delete</button>
+                    </div>
+                `;
+            });
+
+            // Render Registered Students
+            const container = document.getElementById('logsContainer');
+            container.innerHTML = "";
+            const studentList = Object.values(cloudCache.students);
+            let studentSeats = studentList.map(s => s.selectedSeat);
+
+            studentList.forEach(student => {
+                container.innerHTML += `
+                    <div class="user-item">
+                        <div>
+                            <strong>${student.name} (${student.selectedSeat})</strong><br>
+                            <span style="font-size:11px; color:#475569;">Mob: ${student.phone}</span>
+                        </div>
+                        <button style="background:#dc2626; width:auto; padding:4px 8px; font-size:11px;" onclick="freeUpSeat('${student.id}', '${student.phone}')">Free</button>
+                    </div>
+                `;
+            });
+
+            // Render Map Grid
+            const cartGrid = document.getElementById('adminCartView');
+            cartGrid.innerHTML = "";
+            for (let i = 1; i <= cloudCache.capacity; i++) {
+                let seatName = "S" + i;
+                let isFull = studentSeats.includes(seatName) || (cloudCache.manualSeats[seatName] === 'occupied');
+                let block = document.createElement('div');
+                block.className = `cart-seat ${isFull ? 'locked' : ''}`;
+                block.innerText = seatName;
+                block.onclick = function() { toggleSeatManually(seatName); };
+                cartGrid.appendChild(block);
+            }
+        }
+
+        function freeUpSeat(id, mobile) {
+            if(confirm("Kya aap is seat ko reset karna chahte hain?")) {
+                database.ref('library_system/students/' + id).remove();
+                database.ref('library_system/otps/' + mobile).remove();
+            }
+        }
+
+        window.onload = listenToCloudEngineLiveUpdates;
+    </script>
+</body>
+</html>
